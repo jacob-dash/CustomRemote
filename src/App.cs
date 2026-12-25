@@ -642,6 +642,7 @@ namespace CustomRemote
         {
             try { settings = Config.Load(); }
             catch (Exception ex) { footer.Text = "Could not read saved PCs: " + ex.Message; }
+            Sunshine.CertificateSaved = delegate { Dispatcher.BeginInvoke((Action)Save); };
 
             Title = "Remote";
             Width = 410;
@@ -1106,6 +1107,18 @@ namespace CustomRemote
             p.Children.Add(Ui.Txt("Password you chose in host-setup on that PC", 12, Ui.Dim, false));
             Ui.Style(password); p.Children.Add(password);
 
+            CheckBox trust = null;
+            string offered = existing != null ? existing.OtherCert : "";
+            if (offered.Length > 0)
+            {
+                trust = new CheckBox();
+                trust.Content = "Trust this PC's new certificate";
+                trust.Foreground = Ui.Text;
+                trust.Margin = new Thickness(0, 4, 0, 4);
+                trust.ToolTip = "Only if you reinstalled Sunshine on it. SHA-256: " + offered;
+                p.Children.Add(trust);
+            }
+
             TextBlock problem = Ui.Txt("", 12, Ui.Bad, false);
             DockPanel buttons = new DockPanel();
             buttons.Margin = new Thickness(0, 6, 0, 8);
@@ -1124,9 +1137,23 @@ namespace CustomRemote
                     h.ApiError = null;
                     h.Error = null;
                 }
+                bool trusted = trust != null && trust.IsChecked == true;
+                if (h.Address != addr || trusted)
+                {
+                    // Another address is another PC until it shows otherwise: remember its certificate afresh.
+                    lock (h)
+                    {
+                        h.Cert = trusted && h.Address == addr ? offered : "";
+                        h.OtherCert = "";
+                    }
+                    h.MonitorsAt = DateTime.MinValue;
+                    h.ApiError = null;
+                    h.Error = null;
+                }
                 h.Address = addr;
                 h.Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : addr;
                 h.Password = password.Password;
+                if (h.Password.Length > 0) h.SealedPassword = "";
                 h.User = h.Password.Length == 0 ? "" : (h.User.Length > 0 ? h.User : Remote.DefaultUser);
                 found.RemoveAll(delegate(Found f) { return f.Address == addr; });
                 Save();

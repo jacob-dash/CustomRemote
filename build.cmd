@@ -8,7 +8,7 @@ taskkill /im CustomRemote.exe /f >nul 2>&1
 ping -n 2 127.0.0.1 >nul
 "%FW%\csc.exe" /nologo /target:winexe /optimize+ /codepage:65001 ^
   /out:"%~dp0CustomRemote.exe" ^
-  /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll /r:System.Management.dll ^
+  /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.Xaml.dll /r:System.Management.dll ^
   /r:"%FW%\WPF\PresentationFramework.dll" /r:"%FW%\WPF\PresentationCore.dll" /r:"%FW%\WPF\WindowsBase.dll" ^
   "%~dp0src\Core.cs" "%~dp0src\Clip.cs" "%~dp0src\App.cs"
 if errorlevel 1 exit /b 1

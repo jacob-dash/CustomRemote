@@ -17,6 +17,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -41,6 +43,9 @@ namespace CustomRemote
     {
         public string Name = "", Address = "", User = "", Password = "", App = "Desktop";
         public int Port = 47989;
+        public string SealedPassword = "";   // saved password this Windows account could not open; kept as it was
+        public string Cert = "";             // saved: SHA-256 of the Sunshine certificate this PC is known by
+        public string OtherCert = "";        // a different certificate it showed since; not trusted until the owner says so
 
         // Live state, filled in by background refreshes.
         public bool Online;
@@ -55,7 +60,7 @@ namespace CustomRemote
         public string Status;    // progress text while connecting
         public string Error;     // last connect error
 
-        public bool HasApi { get { return !string.IsNullOrEmpty(User); } }
+        public bool HasApi { get { return !string.IsNullOrEmpty(User) && Password.Length > 0; } }
         public string WebUrl { get { return "https://" + Address + ":" + (Port + 1); } }
         public string StreamAddress { get { return Port == 47989 ? Address : Address + ":" + Port; } }
     }
@@ -128,6 +133,7 @@ namespace CustomRemote
             s.Stats = Json.Bool(root, "stats");
             s.Clipboard = Json.Str(root, "clipboard", "true").ToLower() != "false";
             s.Wifi = Json.Str(root, "wifi", "true").ToLower() != "false";
+            bool plain = false;
             IEnumerable hosts = Json.Get(root, "hosts") as IEnumerable;
             if (hosts != null)
             {
@@ -138,17 +144,33 @@ namespace CustomRemote
                     if (h.Address.Length == 0) continue;
                     h.Name = Json.Str(o, "name", h.Address);
                     h.User = Json.Str(o, "user", "");
-                    h.Password = Json.Str(o, "password", "");
+                    h.Password = Json.Str(o, "password", "");   // plain text, from before passwords were protected
+                    string locked = Json.Str(o, "passwordProtected", "");
+                    if (locked.Length > 0)
+                    {
+                        string open = Secret.Unprotect(locked);
+                        if (open != null) h.Password = open; else h.SealedPassword = locked;
+                    }
+                    else if (h.Password.Length > 0) plain = true;
+                    h.Cert = Json.Str(o, "cert", "");
                     h.App = Json.Str(o, "app", "Desktop");
                     h.Port = Json.Int(o, "port", 47989);
                     h.Paired = Json.Bool(o, "paired");
                     s.Hosts.Add(h);
                 }
             }
+            if (plain) try { Save(s); } catch { }   // replace the plain text now, not at the next change
             return s;
         }
 
+        static readonly object saving = new object();
+
         public static void Save(Settings s)
+        {
+            lock (saving) SaveNow(s);
+        }
+
+        static void SaveNow(Settings s)
         {
             StringBuilder b = new StringBuilder();
             b.AppendLine("{");
@@ -168,13 +190,39 @@ namespace CustomRemote
                 RemoteHost h = s.Hosts[i];
                 b.Append("    { \"name\": " + Json.Write(h.Name) + ", \"address\": " + Json.Write(h.Address));
                 if (h.Port != 47989) b.Append(", \"port\": " + h.Port);
-                b.Append(", \"user\": " + Json.Write(h.User) + ", \"password\": " + Json.Write(h.Password));
+                b.Append(", \"user\": " + Json.Write(h.User));
+                b.Append(", \"passwordProtected\": " + Json.Write(h.Password.Length > 0 ? Secret.Protect(h.Password) : h.SealedPassword));
+                b.Append(", \"cert\": " + Json.Write(h.Cert));
                 b.Append(", \"app\": " + Json.Write(h.App) + ", \"paired\": " + (h.Paired ? "true" : "false") + " }");
                 b.AppendLine(i < s.Hosts.Count - 1 ? "," : "");
             }
             b.AppendLine("  ]");
             b.AppendLine("}");
-            System.IO.File.WriteAllText(File, b.ToString());
+            // Whole or not at all: a crash halfway must not cost the saved PCs.
+            string part = File + ".part";
+            System.IO.File.WriteAllText(part, b.ToString());
+            if (System.IO.File.Exists(File)) System.IO.File.Replace(part, File, null);
+            else System.IO.File.Move(part, File);
+        }
+    }
+
+    // Encrypts with a key Windows keeps for this Windows account (DPAPI): the settings file is
+    // of no use to another account or on another PC.
+    static class Secret
+    {
+        static readonly byte[] Purpose = Encoding.UTF8.GetBytes("CustomRemote.password.v1");
+
+        public static string Protect(string text)
+        {
+            return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(text), Purpose, DataProtectionScope.CurrentUser));
+        }
+
+        // Null when it was saved by another account or PC, or is damaged.
+        public static string Unprotect(string text)
+        {
+            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(text), Purpose, DataProtectionScope.CurrentUser)); }
+            catch (CryptographicException) { return null; }
+            catch (FormatException) { return null; }
         }
     }
 
@@ -182,11 +230,39 @@ namespace CustomRemote
 
     static class Sunshine
     {
+        public const string OtherCertificate = "this PC shows a different certificate than before. If you reinstalled Sunshine on it, open Edit and trust the new one";
+
         static Sunshine()
         {
             // Old .NET defaults don't include modern TLS; Sunshine needs 1.2 or 1.3.
             try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; }
             catch { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
+        }
+
+        // Called (on a background thread) when a PC's certificate was seen and remembered for the first time.
+        public static Action CertificateSaved;
+
+        // Sunshine makes its own certificate, so no authority vouches for it. The first one a PC
+        // shows is remembered, and from then on only that one is accepted. This runs before the
+        // password is sent, so another device answering at that address does not get it.
+        static bool Known(RemoteHost h, X509Certificate cert)
+        {
+            if (cert == null) return false;
+            string seen;
+            using (SHA256 sha = SHA256.Create()) seen = BitConverter.ToString(sha.ComputeHash(cert.GetRawCertData())).Replace("-", "");
+            lock (h)
+            {
+                if (h.Cert.Length > 0)
+                {
+                    bool same = string.Equals(h.Cert, seen, StringComparison.OrdinalIgnoreCase);
+                    h.OtherCert = same ? "" : seen;
+                    return same;
+                }
+                h.Cert = seen;
+            }
+            Action saved = CertificateSaved;
+            if (saved != null) saved();
+            return true;
         }
 
         public static string Http(RemoteHost h, string method, string path, string body, int timeoutMs)
@@ -198,8 +274,12 @@ namespace CustomRemote
             req.Proxy = null;
             req.KeepAlive = false;
             req.AllowAutoRedirect = false;
-            // Sunshine uses a self-signed certificate, so it can't be validated normally.
-            req.ServerCertificateValidationCallback = delegate { return true; };
+            bool refused = false;
+            req.ServerCertificateValidationCallback = delegate(object o, X509Certificate cert, X509Chain chain, System.Net.Security.SslPolicyErrors errors)
+            {
+                refused = !Known(h, cert);
+                return !refused;
+            };
             req.Headers["Authorization"] = "Basic " +
                 Convert.ToBase64String(Encoding.UTF8.GetBytes(h.User + ":" + h.Password));
             if (body != null)
@@ -207,13 +287,18 @@ namespace CustomRemote
                 byte[] data = Encoding.UTF8.GetBytes(body);
                 req.ContentType = "application/json";
                 req.ContentLength = data.Length;
-                using (Stream s = req.GetRequestStream()) s.Write(data, 0, data.Length);
+                try { using (Stream s = req.GetRequestStream()) s.Write(data, 0, data.Length); }
+                catch (WebException) { if (refused) throw new Exception(OtherCertificate); throw; }
             }
             else if (method != "GET") req.ContentLength = 0;
 
-            using (WebResponse resp = req.GetResponse())
-            using (StreamReader r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                return r.ReadToEnd();
+            try
+            {
+                using (WebResponse resp = req.GetResponse())
+                using (StreamReader r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    return r.ReadToEnd();
+            }
+            catch (WebException) { if (refused) throw new Exception(OtherCertificate); throw; }
         }
 
         public static Dictionary<string, object> GetConfig(RemoteHost h)

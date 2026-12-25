@@ -86,7 +86,7 @@ Windows decides where tray icons go, so an app can't put itself next to a partic
 
 This is a prototype.
 
-- Passwords are stored as plain text in `hosts.json`. The file is excluded by `.gitignore`, but don't share it.
-- Sunshine's certificate is self-signed and isn't verified, so only use CustomRemote on a network you trust.
+- Passwords in `hosts.json` are encrypted by Windows for your account. Copied to another PC or account they can't be opened, and you type them again there.
+- Sunshine's certificate is self-signed, so CustomRemote remembers the first one each PC shows and refuses any other. Add a PC while on a network you trust. After reinstalling Sunshine on it, open **Edit** and tick **Trust this PC's new certificate**.
 - **Find PCs** scans only your local network. To reach PCs away from home, connect them with a VPN such as Tailscale and add them by address.
 - The viewer window and its shortcuts come from Moonlight.
