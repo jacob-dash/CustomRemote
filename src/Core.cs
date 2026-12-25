@@ -228,6 +228,11 @@ namespace CustomRemote
 
     // ------------------------------------------------------- Sunshine web API
 
+    class CertificateRefused : Exception
+    {
+        public CertificateRefused() : base(Sunshine.OtherCertificate) { }
+    }
+
     static class Sunshine
     {
         public const string OtherCertificate = "this PC shows a different certificate than before. If you reinstalled Sunshine on it, open Edit and trust the new one";
@@ -245,13 +250,15 @@ namespace CustomRemote
         // Sunshine makes its own certificate, so no authority vouches for it. The first one a PC
         // shows is remembered, and from then on only that one is accepted. This runs before the
         // password is sent, so another device answering at that address does not get it.
-        static bool Known(RemoteHost h, X509Certificate cert)
+        static bool Known(RemoteHost h, string address, X509Certificate cert)
         {
             if (cert == null) return false;
             string seen;
             using (SHA256 sha = SHA256.Create()) seen = BitConverter.ToString(sha.ComputeHash(cert.GetRawCertData())).Replace("-", "");
             lock (h)
             {
+                // Edited while this request was under way: it says nothing about the new address.
+                if (h.Address != address) return false;
                 if (h.Cert.Length > 0)
                 {
                     bool same = string.Equals(h.Cert, seen, StringComparison.OrdinalIgnoreCase);
@@ -267,7 +274,9 @@ namespace CustomRemote
 
         public static string Http(RemoteHost h, string method, string path, string body, int timeoutMs)
         {
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(h.WebUrl + path);
+            string address, url;
+            lock (h) { address = h.Address; url = h.WebUrl; }
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url + path);
             req.Method = method;
             req.Timeout = timeoutMs;
             req.ReadWriteTimeout = timeoutMs;
@@ -277,7 +286,7 @@ namespace CustomRemote
             bool refused = false;
             req.ServerCertificateValidationCallback = delegate(object o, X509Certificate cert, X509Chain chain, System.Net.Security.SslPolicyErrors errors)
             {
-                refused = !Known(h, cert);
+                refused = !Known(h, address, cert);
                 return !refused;
             };
             req.Headers["Authorization"] = "Basic " +
@@ -288,7 +297,7 @@ namespace CustomRemote
                 req.ContentType = "application/json";
                 req.ContentLength = data.Length;
                 try { using (Stream s = req.GetRequestStream()) s.Write(data, 0, data.Length); }
-                catch (WebException) { if (refused) throw new Exception(OtherCertificate); throw; }
+                catch (WebException) { if (refused) throw new CertificateRefused(); throw; }
             }
             else if (method != "GET") req.ContentLength = 0;
 
@@ -298,7 +307,7 @@ namespace CustomRemote
                 using (StreamReader r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                     return r.ReadToEnd();
             }
-            catch (WebException) { if (refused) throw new Exception(OtherCertificate); throw; }
+            catch (WebException) { if (refused) throw new CertificateRefused(); throw; }
         }
 
         public static Dictionary<string, object> GetConfig(RemoteHost h)

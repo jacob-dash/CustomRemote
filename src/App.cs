@@ -196,6 +196,7 @@ namespace CustomRemote
                     return;
                 }
             }
+            catch (CertificateRefused) { throw; }   // pairing would only time out
             catch { }
 
             string pin = new Random().Next(0, 10000).ToString("D4");
@@ -1145,16 +1146,16 @@ namespace CustomRemote
                     {
                         h.Cert = trusted && h.Address == addr ? offered : "";
                         h.OtherCert = "";
+                        h.Address = addr;
                     }
                     h.MonitorsAt = DateTime.MinValue;
                     h.ApiError = null;
                     h.Error = null;
                 }
-                h.Address = addr;
                 h.Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : addr;
                 h.Password = password.Password;
                 if (h.Password.Length > 0) h.SealedPassword = "";
-                h.User = h.Password.Length == 0 ? "" : (h.User.Length > 0 ? h.User : Remote.DefaultUser);
+                h.User = h.Password.Length == 0 && h.SealedPassword.Length == 0 ? "" : (h.User.Length > 0 ? h.User : Remote.DefaultUser);
                 found.RemoveAll(delegate(Found f) { return f.Address == addr; });
                 Save();
                 ShowMain();

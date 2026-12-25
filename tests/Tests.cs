@@ -20,6 +20,7 @@ namespace CustomRemote
     {
         readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
         public X509Certificate2 Cert;
+        public Action BeforeHandshake;
         public readonly List<string> Seen = new List<string>();
 
         public int WebPort { get { return ((IPEndPoint)listener.LocalEndpoint).Port; } }
@@ -43,6 +44,7 @@ namespace CustomRemote
         void Serve(TcpClient c)
         {
             c.ReceiveTimeout = 3000;
+            if (BeforeHandshake != null) BeforeHandshake();
             using (SslStream s = new SslStream(c.GetStream()))
             {
                 s.AuthenticateAsServer(Cert, false, SslProtocols.Tls12, false);
@@ -109,6 +111,13 @@ namespace CustomRemote
             Thread.Sleep(200);
             Check(pc.Seen.Count == before, "and it is never sent the password");
             Check(h.Cert == known && h.OtherCert.Length == 64 && saved == 1, "the remembered certificate stays");
+
+            RemoteHost moved = new RemoteHost();
+            moved.Address = "127.0.0.1"; moved.Port = h.Port; moved.User = "customremote"; moved.Password = "secret";
+            pc.BeforeHandshake = delegate { lock (moved) moved.Address = "another-pc"; };
+            Try(moved, "GET", null);
+            pc.BeforeHandshake = null;
+            Check(moved.Cert == "" && pc.Seen.Count == before, "an answer from the old address is not remembered for a new one");
 
             h.Cert = h.OtherCert;   // what "Trust this PC's new certificate" does
             Check(Try(h, "GET", null) == "{\"status\":true}" && h.OtherCert == "", "a newly trusted certificate is accepted");
