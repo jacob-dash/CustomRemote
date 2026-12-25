@@ -80,9 +80,16 @@ namespace CustomRemote
             // A virtual screen on the remote PC can take any size, so ask for exactly the
             // space we will show it in. A real monitor keeps its own shape.
             bool virt = false;
+            RemoteMonitor selected = null;
             string target = output ?? h.CurrentOutput;
             List<RemoteMonitor> mons = h.Monitors;
-            if (mons != null) foreach (RemoteMonitor m in mons) if (m.Id == target && m.Virtual) virt = true;
+            if (mons != null) foreach (RemoteMonitor m in mons)
+            {
+                if (m.Id != target && !(target.Length == 0 && m.Primary)) continue;
+                selected = m;
+                virt = m.Virtual;
+                break;
+            }
 
             if (h.HasApi)
             {
@@ -100,6 +107,10 @@ namespace CustomRemote
             }
             status("Starting...");
             SD.Size size = (virt && s.FreeMouse) ? work.Size : bounds.Size;
+            // Physical displays keep their native size. Asking the host for the local
+            // monitor's size can bake black bars into the stream before we render it.
+            if (!virt && selected != null && selected.Width > 0 && selected.Height > 0)
+                size = new SD.Size(selected.Width, selected.Height);
             string res = s.Resolution.Length > 0 ? s.Resolution : (size.Width & ~1) + "x" + (size.Height & ~1);
             string args = "stream " + Quote(h.StreamAddress) + " " + Quote(h.App) +
                 " --resolution " + res + " --fps " + s.Fps;
@@ -127,7 +138,7 @@ namespace CustomRemote
             }
             args += " --bitrate " + kbps;
             if (s.ExtraArgs.Length > 0) args += " " + s.ExtraArgs;
-            Process viewer = Run(moonlight, args);
+            Process viewer = Run(moonlight, args, s.FreeMouse);
 
             if (s.FreeMouse)
             {
@@ -346,11 +357,14 @@ namespace CustomRemote
             return ip;
         }
 
-        static Process Run(string exe, string args)
+        static Process Run(string exe, string args, bool stretch = false)
         {
             ProcessStartInfo psi = new ProcessStartInfo(exe, args);
             psi.UseShellExecute = false;
             psi.WorkingDirectory = Path.GetDirectoryName(exe);
+            // The bundled viewer patch applies the same fit to video and pointer input.
+            // Set both values explicitly so Locked mode retains its normal aspect ratio.
+            psi.EnvironmentVariables["MOONLIGHT_STRETCH"] = stretch ? "1" : "0";
             return Process.Start(psi);
         }
 
@@ -451,7 +465,8 @@ namespace CustomRemote
         // Keeps the viewer's window frameless and exactly filling "work" (the part of the
         // chosen monitor that the local taskbar doesn't use) for as long as the viewer runs.
         // An empty "work" means: whichever monitor the window is already on.
-        // If the user switches the viewer to true full screen, it is left alone.
+        // This runs only for Free mouse sessions: even a monitor-sized borderless
+        // window must be fitted, or Windows hides the local taskbar as for fullscreen.
         public static void KeepAboveTaskbar(Process viewer, string classPrefix, SD.Rectangle work)
         {
             while (true)
@@ -466,10 +481,9 @@ namespace CustomRemote
                 if (GetMonitorInfo(MonitorFromWindow(hwnd, 2), ref mi) && GetWindowRect(hwnd, out r))
                 {
                     if (work.IsEmpty) work = new SD.Rectangle(mi.Work.L, mi.Work.T, mi.Work.R - mi.Work.L, mi.Work.B - mi.Work.T);
-                    bool fullScreen = r.L == mi.Monitor.L && r.T == mi.Monitor.T && r.R == mi.Monitor.R && r.B == mi.Monitor.B;
                     bool fits = r.L == work.Left && r.T == work.Top && r.R == work.Right && r.B == work.Bottom;
                     long style = GetStyle(hwnd, -16).ToInt64();
-                    if (!fullScreen && (!fits || (style & Frame) != 0))
+                    if (!fits || (style & Frame) != 0)
                     {
                         SetStyle(hwnd, -16, new IntPtr(style & ~Frame));
                         SetWindowPos(hwnd, IntPtr.Zero, work.Left, work.Top, work.Width, work.Height, 0x0020 | 0x0004 | 0x0010);
@@ -477,7 +491,7 @@ namespace CustomRemote
                     // No taskbar button for the remote screen: mark it as a tool window.
                     // The taskbar only notices while the window is hidden, hence hide/show.
                     long ex = GetStyle(hwnd, -20).ToInt64();
-                    if (!fullScreen && (ex & 0x80) == 0)
+                    if ((ex & 0x80) == 0)
                     {
                         ShowWindow(hwnd, 0);
                         SetStyle(hwnd, -20, new IntPtr((ex | 0x80) & ~0x40000L));

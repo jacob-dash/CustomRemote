@@ -1,0 +1,19 @@
+diff --git a/app/streaming/streamutils.cpp b/app/streaming/streamutils.cpp
+index e768e34..9daf464 100644
+--- a/app/streaming/streamutils.cpp
++++ b/app/streaming/streamutils.cpp
+@@ -127,6 +127,14 @@ SDL_Window* StreamUtils::createTestWindow()
+ 
+ void StreamUtils::scaleSourceToDestinationSurface(SDL_Rect* src, SDL_Rect* dst)
+ {
++    // CustomRemote Free mouse mode fills the usable desktop area. This helper
++    // is shared by video rendering and absolute pointer mapping, so both use
++    // the same stretched rectangle without cropping any remote content.
++    const char* stretch = SDL_getenv("MOONLIGHT_STRETCH");
++    if (stretch && SDL_strcmp(stretch, "1") == 0) {
++        return;
++    }
++
+     int dstH = SDL_ceilf((float)dst->w * src->h / src->w);
+     int dstW = SDL_ceilf((float)dst->h * src->w / src->h);
+ 

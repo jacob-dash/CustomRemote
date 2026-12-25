@@ -33,7 +33,7 @@ The first connection pairs the two PCs automatically.
 
 ### Optional: a virtual screen sized to your main PC
 
-A real monitor is 16:9, but the space above your main PC's taskbar is a little wider, so a real monitor is shown with black bars at the sides. A virtual screen is created at exactly the size of that space.
+In Free mouse mode, the bundled viewer stretches the whole remote desktop slightly to fill the space above your local taskbar, without black borders or cropped edges. A virtual screen can instead be created at exactly the size of that space, so no stretching is needed.
 
 1. Copy the `host` folder to the remote PC again. It must now contain `screen-sizes.txt`, which CustomRemote writes on the main PC.
 2. Run `add-virtual-screen.cmd` on the remote PC and accept the administrator prompt.
@@ -59,7 +59,7 @@ While you are connected to the virtual screen, the remote PC's own monitor is tu
 
 ### Mouse
 
-By default the remote screen fills its monitor down to the top of your taskbar, and your mouse can still move to your other monitors. For games that steer with the mouse, set **Settings > Mouse** to *Locked: full screen, for games*.
+By default the whole remote screen stretches to fill its monitor down to the top of your taskbar, and your mouse can still move to your other monitors. For games that steer with the mouse, set **Settings > Mouse** to *Locked: full screen, for games*.
 
 ### Shared clipboard
 
